@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "EcrLogin",
+      "Effect": "Allow",
+      "Action": "ecr:GetAuthorizationToken",
+      "Resource": "*"
+    },
+    {
+      "Sid": "PushToOneRepository",
+      "Effect": "Allow",
+      "Action": [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage"
+      ],
+      "Resource": "arn:aws:ecr:__AWS_REGION__:__ACCOUNT_ID__:repository/fastapi-ec2-pipeline"
+    },
+    {
+      "Sid": "RegisterOneTaskFamily",
+      "Effect": "Allow",
+      "Action": "ecs:RegisterTaskDefinition",
+      "Resource": "arn:aws:ecs:__AWS_REGION__:__ACCOUNT_ID__:task-definition/fastapi-ec2-pipeline:*"
+    },
+    {
+      "Sid": "DeployOneService",
+      "Effect": "Allow",
+      "Action": [
+        "ecs:UpdateService",
+        "ecs:DescribeServices"
+      ],
+      "Resource": "arn:aws:ecs:__AWS_REGION__:__ACCOUNT_ID__:service/fastapi-ec2-pipeline/fastapi-ec2-pipeline"
+    }
+  ]
+}

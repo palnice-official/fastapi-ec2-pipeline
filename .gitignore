@@ -1,0 +1,7 @@
+.venv/
+.palenv/
+__pycache__/
+.pytest_cache/
+.env
+# Generated from the infra templates, contains the AWS account ID.
+infra/rendered/

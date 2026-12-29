@@ -1,0 +1,101 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One deploy at a time. Never cancel a deploy that is already running.
+concurrency:
+  group: deploy-main
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # lets this job request an OIDC token
+    env:
+      APP: fastapi-ec2-pipeline
+      AWS_REGION: ap-south-1
+      APP_URL: ${{ vars.APP_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Get temporary AWS credentials through OIDC
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          mask-aws-account-id: true
+
+      - name: Build and push the image
+        run: |
+          account=$(aws sts get-caller-identity --query Account --output text)
+          registry="$account.dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/$APP:$GITHUB_SHA"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+
+          # Tags are immutable, so a re-run of the same commit reuses its image.
+          existing=$(aws ecr batch-get-image --repository-name "$APP" \
+            --image-ids "imageTag=$GITHUB_SHA" \
+            --query "images[0].imageId.imageTag" --output text)
+          if [ "$existing" = "$GITHUB_SHA" ]; then
+            echo "Image for this commit is already in ECR"
+            exit 0
+          fi
+
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker build --provenance=false --build-arg "APP_VERSION=$GITHUB_SHA" -t "$image" .
+          docker push "$image"
+
+      - name: Deploy to ECS
+        run: |
+          sed -e "s|__IMAGE__|$IMAGE|" -e "s|__AWS_REGION__|$AWS_REGION|" \
+            infra/task-definition.json > "$RUNNER_TEMP/task-definition.json"
+          task_definition=$(aws ecs register-task-definition \
+            --cli-input-json "file://$RUNNER_TEMP/task-definition.json" \
+            --query "taskDefinition.taskDefinitionArn" --output text)
+          aws ecs update-service --cluster "$APP" --service "$APP" \
+            --task-definition "$task_definition" --query "service.serviceName" --output text
+          aws ecs wait services-stable --cluster "$APP" --services "$APP"
+
+      # A rollback also leaves the service stable, so check the version as well.
+      - name: Check that this commit is live and healthy
+        run: |
+          expected="{\"status\":\"ok\",\"version\":\"$GITHUB_SHA\"}"
+          for attempt in $(seq 1 10); do
+            body=$(curl -fsS --max-time 5 "$APP_URL/health" || true)
+            if [ "$body" = "$expected" ]; then
+              echo "Healthy: $body"
+              exit 0
+            fi
+            echo "Attempt $attempt: got '$body'"
+            sleep 5
+          done
+          echo "::error::$GITHUB_SHA is not live and healthy at $APP_URL"
+          exit 1
+
+      - name: Show ECS events on failure
+        if: failure()
+        run: |
+          aws ecs describe-services --cluster "$APP" --services "$APP" \
+            --query "services[0].events[:5].message" --output text
