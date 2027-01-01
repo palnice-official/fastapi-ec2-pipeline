@@ -1,7 +1,23 @@
+# Virtual environments
 .venv/
 .palenv/
+venv/
+
+# Python caches and test output
 __pycache__/
+*.py[cod]
 .pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local settings and AWS credentials
 .env
+.env.*
+!.env.example
+.aws/
+*.pem
+*.ppk
+
 # Generated from the infra templates, contains the AWS account ID.
 infra/rendered/
