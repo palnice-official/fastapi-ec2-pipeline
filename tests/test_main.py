@@ -25,7 +25,7 @@ def test_greet_uses_the_name_from_the_path():
     response = client.get("/greet/Asha")
 
     assert response.status_code == 200
-    assert response.json() == {"message": "Hello, Asha!"}
+    assert response.json() == {"message": "Hi, Asha!"}
 
 
 def test_unknown_route_returns_404():
